@@ -127,34 +127,25 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# Load pipeline, threshold, and insights
+# Load prebuilt, versioned model assets only. Never train in a browser request.
 @st.cache_resource
 def load_assets():
     model_path = os.path.join(BASE_DIR, 'outputs/models/best_model.pkl')
     thresh_path = os.path.join(BASE_DIR, 'outputs/models/threshold.json')
     insights_path = os.path.join(BASE_DIR, 'outputs/metrics/insights.json')
-    
     try:
-        if not os.path.exists(model_path) or not os.path.exists(thresh_path) or not os.path.exists(insights_path):
-            raise FileNotFoundError("Assets not found. Triggering training...")
         pipeline = joblib.load(model_path)
-    except Exception:
-        # Automatically retrain the model inside the current container environment
-        try:
-            import train_pipeline
-            train_pipeline.run_pipeline()
-            pipeline = joblib.load(model_path)
-        except Exception as err:
-            st.error(f"Failed to automatically retrain the model in the current environment: {err}")
-            st.stop()
-            
-    with open(thresh_path, 'r') as f:
-        threshold = json.load(f)['threshold']
-        
-    with open(insights_path, 'r') as f:
-        insights = json.load(f)
-        
-    return pipeline, threshold, insights
+        with open(thresh_path, 'r') as f:
+            threshold = float(json.load(f)['threshold'])
+        with open(insights_path, 'r') as f:
+            insights = json.load(f)
+        if not np.isfinite(threshold) or not 0 <= threshold <= 1:
+            raise ValueError('Invalid decision threshold')
+        return pipeline, threshold, insights
+    except (OSError, ValueError, KeyError, ImportError, AttributeError) as err:
+        st.error('The prebuilt model assets could not be loaded. The owner should install the pinned requirements and run `python train_pipeline.py` before restarting this demo.')
+        st.caption(f'Asset error: {type(err).__name__}. No model training was started from this browser session.')
+        st.stop()
 
 # Load full portfolio data for visual distribution
 @st.cache_data
@@ -175,8 +166,13 @@ def load_portfolio_data(_pipeline, threshold):
     df_out['Flagged'] = (probs >= threshold).astype(int)
     return df_out
 
-# Get assets
-pipeline, threshold, insights = load_assets()
+# Render the product introduction immediately, before loading the model.
+st.title("Customer Churn Risk Lab")
+st.markdown("Explore predicted churn risk, portfolio patterns, feature importance, and scenario comparisons using a trained classification model.")
+st.caption("Educational portfolio demonstration using a historical sample dataset. Scores are uncalibrated model estimates, not causal effects or live banking decisions.")
+with st.spinner("Loading the pre-trained model and evaluation assets…"):
+    pipeline, threshold, insights = load_assets()
+
 portfolio_df = load_portfolio_data(pipeline, threshold)
 
 # Sidebar layout
@@ -190,14 +186,22 @@ st.sidebar.markdown("### Portfolio At-A-Glance")
 st.sidebar.write(f"- Total Customers: **{insights['n_customers']:,}**")
 st.sidebar.write(f"- Historic Churn Rate: **{insights['churn_rate']:.2%}**")
 
-st.title("🏦 Bank Customer Churn Predictive Risk Dashboard")
-st.markdown("A premium, ML-powered analytics platform for customer retention scoring, risk segment mapping, and interactive what-if simulation.")
+with st.expander("Model methodology and validation", expanded=False):
+    st.write(insights.get('validation_protocol', 'Historical artifact: validation method was not recorded.'))
+    if 'cv_roc_auc' in insights:
+        st.metric("Training CV ROC-AUC", f"{insights['cv_roc_auc']:.3f}")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Held-out ROC-AUC", f"{insights['metrics']['roc_auc']:.3f}")
+        c2.metric("Held-out F1", f"{insights['metrics']['f1_tuned']:.3f}")
+        c3.metric("Held-out recall", f"{insights['metrics']['recall_tuned']:.3f}")
+    st.write("The threshold is selected on the training data; held-out test results are reserved for the selected model.")
+    st.caption("Changing a profile alters the model estimate; it does not establish the effect of a real intervention.")
 
 # Tabs configuration
 tab1, tab2, tab3, tab4 = st.tabs([
     "🔍 Customer Risk Calculator",
     "📊 Portfolio Risk Distribution",
-    "🔑 Feature Importance & SHAP",
+    "🔑 Model Explanations",
     "🔮 What-If Scenario Simulator"
 ])
 
@@ -253,7 +257,7 @@ with tab1:
         
         with res_col1:
             st.markdown("### Risk Analysis Summary")
-            st.write("Calculated Risk Probability:")
+            st.write("Estimated risk score (not calibrated):")
             st.markdown(f"<div style='font-size: 3rem; font-weight: 800; color: #1a2530;'>{risk_probability:.1%}</div>", unsafe_allow_html=True)
             
             # Risk band determination relative to tuned threshold
@@ -264,7 +268,7 @@ with tab1:
             elif risk_probability < threshold:
                 risk_band = "Moderate"
                 badge_class = "risk-moderate"
-            elif risk_probability < 1.5 * threshold:
+            elif risk_probability < threshold + (1 - threshold) / 2:
                 risk_band = "Elevated"
                 badge_class = "risk-elevated"
             else:
@@ -277,7 +281,7 @@ with tab1:
             if risk_probability >= threshold:
                 st.markdown(f"""
                 <div class='verdict-box verdict-flagged'>
-                    ⚠️ RETENTION ACTION REQUIRED<br>
+                    ⚠️ ABOVE MODEL THRESHOLD<br>
                     <span style='font-size: 0.9rem; font-weight: normal;'>
                         This customer's risk score ({risk_probability:.1%}) exceeds the tuned retention trigger threshold ({threshold:.1%}).
                     </span>
@@ -286,7 +290,7 @@ with tab1:
             else:
                 st.markdown(f"""
                 <div class='verdict-box verdict-safe'>
-                    ✅ NO IMMEDIATE RETENTION ACTION REQUIRED<br>
+                    ✅ BELOW MODEL THRESHOLD<br>
                     <span style='font-size: 0.9rem; font-weight: normal;'>
                         This customer's risk score ({risk_probability:.1%}) is below the tuned retention trigger threshold ({threshold:.1%}).
                     </span>
@@ -294,53 +298,13 @@ with tab1:
                 """, unsafe_allow_html=True)
                 
         with res_col2:
-            st.markdown("### 🛠️ Actionable Retention Interventions")
-            st.write("Based on the scored features, the following customer interventions are recommended:")
-            
-            tips_delivered = 0
-            
-            if is_active_val == 0:
-                st.markdown("""
-                * **Active Membership Drive**:
-                  Offer fee-waivers or cashback rewards contingent on setting up 3 auto-debits or logging in to the mobile banking app weekly.
-                """)
-                tips_delivered += 1
-                
-            if num_of_products >= 3:
-                st.markdown("""
-                * **Product Complexity Relief**:
-                  Customers with 3+ products show very high churn rates. Coordinate a customer-success follow-up call to simplify their accounts or resolve customer support tickets.
-                """)
-                tips_delivered += 1
-                
-            if geography == "Germany":
-                st.markdown("""
-                * **German Region Loyalty Plan**:
-                  German accounts experience high churn. Offer dedicated regional savings rates, German language helpline access, or personalized local perks.
-                """)
-                tips_delivered += 1
-                
-            if balance == 0:
-                st.markdown("""
-                * **Deposit Booster Promotion**:
-                  Send a target deposit incentive (e.g. deposit €10,000 for a €100 bonus) to secure core balance engagement.
-                """)
-                tips_delivered += 1
-                
-            if age > 40 and num_of_products == 1:
-                st.markdown("""
-                * **Cross-Sell Stickiness**:
-                  Older single-product clients are prime targets for churn. Offer cross-selling options like retirement planners, mutual funds, or credit cards.
-                """)
-                tips_delivered += 1
-                
-            if tips_delivered < 2:
-                st.markdown("""
-                * **Standard Loyalty Incentives**:
-                  Offer a free credit-card annual fee waiver or check-in on their experience with the bank's digital portals.
-                * **Financial Relationship Review**:
-                  Initiate a comprehensive financial checkup review to ensure their products align with current needs.
-                """)
+            st.markdown("### Explore the prediction")
+            st.write("For this fictional profile, use the model explanations and scenario simulator to investigate how inputs relate to the estimated score.")
+            if risk_probability >= threshold:
+                st.info("The score exceeds the illustrative classification threshold.")
+            else:
+                st.info("The score is below the illustrative classification threshold.")
+            st.caption("No action is recommended for real customers. Scores are not calibrated, and feature changes are not causal effects.")
 
 # ----------------- TAB 2: PORTFOLIO RISK DISTRIBUTION -----------------
 with tab2:
@@ -403,12 +367,12 @@ with tab2:
         with dist_col2:
             st.subheader("Key Portfolio Risk Insights")
             st.write(f"""
-            1. **Retention Flags**: Applying our tuned decision threshold of **{threshold:.3f}** classifies **{tot_flagged:,}** customers as high-risk. This is **{flagged_rate:.1%}** of the bank's active base.
-            2. **Balanced Recall**: Rather than targeting only 20% of customers blindly, we are utilizing the custom model threshold to capture the majority of actual churners (F1 optimized), focusing budgets where it yields the highest ROI.
+            1. **Retention Flags**: Applying our tuned decision threshold of **{threshold:.3f}** classifies **{tot_flagged:,}** customers as high-risk. This is **{flagged_rate:.1%}** of the historical sample.
+            2. **Threshold:** Chosen on training out-of-fold predictions to balance precision and recall. The chart includes training and test rows; it is descriptive, not an independent evaluation.
             3. **Primary Segment Drivers**:
                - Active members show significantly reduced churn rates.
                - German customers are highly concentrated in the high-risk region.
-               - Multi-product customers (3 or 4 products) represent an immediate threat of churn.
+               - Rows with 3 or 4 products have higher observed churn; the smallest groups should be interpreted cautiously.
             """)
             
         # Segment breakdowns
@@ -472,7 +436,7 @@ with tab2:
 # ----------------- TAB 3: FEATURE IMPORTANCE & SHAP -----------------
 with tab3:
     st.markdown("<div class='section-title'>🔑 Feature Importance Dashboard</div>", unsafe_allow_html=True)
-    st.markdown("Understand what features drive the churn decisions globally (based on Gini Importance) and locally (SHAP Explanations).")
+    st.markdown("Explore model feature importance and partial dependence. These are predictive associations, not causal explanations.")
     
     col_imp1, col_imp2 = st.columns(2)
     
@@ -485,21 +449,23 @@ with tab3:
             st.info("Feature importance figure not found. Run training pipeline.")
             
     with col_imp2:
-        st.subheader("SHAP TreeExplainer Summary Plot")
-        shap_img_path = os.path.join(BASE_DIR, 'outputs/figures/shap_summary.png')
-        if os.path.exists(shap_img_path):
-            st.image(shap_img_path, use_container_width=True)
+        st.subheader("Partial dependence")
+        pdp_path = os.path.join(BASE_DIR, 'outputs/figures/pdp_top_features.png')
+        if os.path.exists(pdp_path):
+            st.image(pdp_path, use_container_width=True)
         else:
-            st.info("SHAP summary plot figure not found. Run training pipeline.")
+            st.info("Partial dependence plot unavailable for this model.")
+    if insights.get('shap_generated'):
+        shap_path = os.path.join(BASE_DIR, 'outputs/figures/shap_summary.png')
+        if os.path.exists(shap_path):
+            with st.expander("Optional SHAP summary"):
+                st.image(shap_path, use_container_width=True)
             
-    st.markdown("### Top Drivers Explanation")
-    st.write("""
-    - **Age (Primary Driver)**: Higher age is associated with an elevated churn rate. Customers in the 45–60 bracket are substantially more likely to exit, indicating a product gap for older demographics.
-    - **Number of Products (NumOfProducts)**: This exhibits a highly non-linear relationship. Customers with **2 products** have the lowest churn rates (~7%), while those with **3 products (~82%)** and **4 products (~93%)** churn at near certainty. This indicates that excessive cross-selling or service complications drive customers away.
-    - **Balance**: Customers with higher balances show elevated churn risk, particularly in certain geographies. The engineered feature **BalanceSalaryRatio** highlights customers whose wealth concentration does not match their estimated salaries.
-    - **Engagement Product (Engineered)**: Combining `IsActiveMember` with `NumOfProducts` shows that active members with multiple products are far more stable than inactive members with similar product counts.
-    - **Geography (Germany)**: German customers churn at a rate of 32%, double the rate of French (16%) and Spanish (16%) customers. This regional anomaly indicates localized competitor strength or fee structures that prompt exits.
-    """)
+    st.markdown("### Observed dataset patterns")
+    st.write("The dataset has different historical churn rates across age, product count, geography and activity. Feature importance describes the trained model, not the effect of changing a feature. Small groups and demographic variables require particular caution.")
+    top_features = pd.DataFrame(insights.get("top_features", []))
+    if not top_features.empty:
+        st.dataframe(top_features, hide_index=True, use_container_width=True)
 
 # ----------------- TAB 4: WHAT-IF SCENARIO SIMULATOR -----------------
 with tab4:
@@ -582,14 +548,14 @@ with tab4:
         st.metric(
             label="Base Risk Score",
             value=f"{base_risk:.1%}",
-            delta="FLAGGED FOR CHURN" if base_risk >= threshold else "RETAINED",
+            delta="ABOVE THRESHOLD" if base_risk >= threshold else "BELOW THRESHOLD",
             delta_color="inverse"
         )
     with out_col2:
         st.metric(
             label="Scenario Risk Score",
             value=f"{scen_risk:.1%}",
-            delta="FLAGGED FOR CHURN" if scen_risk >= threshold else "RETAINED",
+            delta="ABOVE THRESHOLD" if scen_risk >= threshold else "BELOW THRESHOLD",
             delta_color="inverse"
         )
     with out_col3:
@@ -603,11 +569,11 @@ with tab4:
         
     # Explain intervention impact
     if risk_delta < 0:
-        st.success(f"🎉 **Positive Outcome**: Shifting the customer to the scenario state reduces their absolute churn risk by **{-risk_delta:.1%}**.")
+        st.success(f"**Lower model score:** The scenario estimate is **{-risk_delta * 100:.1f} percentage points** lower.")
     elif risk_delta > 0:
-        st.error(f"⚠️ **Negative Outcome**: Shifting the customer to the scenario state increases their absolute churn risk by **{risk_delta:.1%}**.")
+        st.error(f"**Higher model score:** The scenario estimate is **{risk_delta * 100:.1f} percentage points** higher.")
     else:
-        st.info("The scenario parameters are identical to the base customer profile. Adjust sliders to see variations.")
+        st.info("Both profiles yield the same estimated score. Try different values.")
         
     # Risk-Surface Table
     st.subheader("3. Complete Risk-Surface Heatmap (Activity × Products)")
@@ -646,4 +612,4 @@ with tab4:
         ),
         use_container_width=True
     )
-    st.caption("Green represents low risk (< 20%), yellow moderate risk, red/purple represents high risk (exceeding threshold). Note how 2 Products is the low-risk sweet spot across both active and inactive members.")
+    st.caption("The color scale ranges from green (lower score) to red (higher score). Compare the estimated risks for the selected example; these relationships are not guaranteed or causal.")

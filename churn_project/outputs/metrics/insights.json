@@ -2,17 +2,21 @@
     "n_customers": 10000,
     "churn_rate": 0.2037,
     "best_model": "GradientBoosting",
-    "tuned_threshold": 0.6530788517263325,
+    "tuned_threshold": 0.6743522374323127,
+    "validation_protocol": "Model selected by 5-fold stratified training CV; threshold tuned using training OOF predictions; 20% holdout reserved within this training run for final evaluation.",
+    "cv_roc_auc": 0.861192466604386,
+    "classifiers_evaluated": 4,
+    "shap_generated": false,
     "metrics": {
         "accuracy_default": 0.8035,
         "precision_default": 0.5115131578947368,
         "recall_default": 0.7641277641277642,
         "f1_default": 0.6128078817733991,
-        "roc_auc": 0.8677182575487661,
-        "accuracy_tuned": 0.854,
-        "precision_tuned": 0.6441102756892231,
-        "recall_tuned": 0.6314496314496314,
-        "f1_tuned": 0.6377171215880894
+        "roc_auc": 0.8677213422976136,
+        "accuracy_tuned": 0.8545,
+        "precision_tuned": 0.6567567567567567,
+        "recall_tuned": 0.597051597051597,
+        "f1_tuned": 0.6254826254826255
     },
     "churn_rates_by_segment": {
         "geography": {
@@ -42,39 +46,39 @@
         },
         {
             "Feature": "NumOfProducts",
-            "Importance": 0.2575847357560409
+            "Importance": 0.2575469280343447
         },
         {
             "Feature": "Balance",
-            "Importance": 0.06516238397914643
+            "Importance": 0.06516572922107747
         },
         {
             "Feature": "EngagementProduct",
-            "Importance": 0.06042687678126518
+            "Importance": 0.06094772681019089
         },
         {
             "Feature": "Geography_Germany",
-            "Importance": 0.05327091104674354
+            "Importance": 0.05327091104674351
         },
         {
             "Feature": "IsActiveMember",
-            "Importance": 0.04279592630078267
+            "Importance": 0.042275076271857046
         },
         {
             "Feature": "CreditPerAge",
-            "Importance": 0.02515578559202353
+            "Importance": 0.025155785592023343
         },
         {
             "Feature": "BalanceSalaryRatio",
-            "Importance": 0.02064196878356878
+            "Importance": 0.020494402428195183
         },
         {
             "Feature": "Gender_Male",
-            "Importance": 0.02008574793795888
+            "Importance": 0.020085747937958896
         },
         {
             "Feature": "EstimatedSalary",
-            "Importance": 0.01717449519607772
+            "Importance": 0.017318716309520525
         }
     ]
 }
