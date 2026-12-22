@@ -1,5 +1,20 @@
 # Bank Customer Churn Predictive Risk-Scoring System
 
+## Who needs a retention call?
+
+[**Try the interactive demo**](https://dgexplores.github.io/bank-customer-churn-scoring/) · [**Watch the captioned walkthrough**](https://dgexplores.github.io/bank-customer-churn-scoring/demo.mp4) · [Demo source](interviewer-demo/)
+
+A retention manager has a limited call list. Which customers should the team review first? The model estimates churn risk and the manager chooses the outreach threshold.
+
+**Try it.** Score the default account. At a 65.31% threshold, the 81.45% score qualifies for a call. Change the product count to two and rescore. Risk falls to 55.47%. Lower the threshold to 50% to include that profile again.
+
+**What the result means.** These are predictions, not evidence that selling another product prevents churn. The demo uses 366 precomputed profiles from the committed model, with age, activity and product count varying. Run `python interviewer-demo/profiles.py` from the repository root with the project dependencies to regenerate the scores. The full Streamlit app supports additional inputs and explanations.
+
+[![Bank Churn sample workflow](interviewer-demo/preview.png)](https://dgexplores.github.io/bank-customer-churn-scoring/demo.mp4)
+
+---
+
+
 > **Live dashboard:** https://bank-churn-dashboard-2btj.onrender.com (Render free tier — may cold-start ~30s). Serves `churn_project/app.py` with the committed trained model. Run locally with `cd churn_project && streamlit run app.py` (steps below).
 
 ## The 60-second brief

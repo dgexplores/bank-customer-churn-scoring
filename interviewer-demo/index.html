@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bank Churn · Interactive demo</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body style="--brand:#174b78">
+<header><strong>Bank Churn</strong><nav><a href="demo.mp4">Watch demo</a><a href="https://github.com/dgexplores/bank-customer-churn-scoring">Source ↗</a></nav></header>
+<main>
+<small>Customer analytics / Interactive example</small>
+<h1>Who needs a retention call?</h1>
+<p>A bank has limited time for outreach. Compare a fictional account with the review threshold.</p>
+<section>
+<article><h2>Account profile</h2><label>Age <output id="years">42</output><input type="range" min="20" max="80" id="age" value="42"></label>
+<label>Products<select id="products"><option>1</option><option>2</option><option>3</option></select></label>
+<label>Activity<select id="active"><option value="0">Inactive</option><option value="1">Active</option></select></label>
+<label>Review threshold (%)<input id="limit" type="number" min="0" max="100" step="any" value="65.31"></label>
+<button id="go">Score profile</button><p>366 precomputed scores from the project model. Other features are fixed.</p></article>
+<aside aria-live="polite">
+<small>Retention desk</small>
+<h2 id="result">Ready to score</h2>
+<p id="why">Score the account to see if it crosses the threshold.</p>
+<p id="next">Try changing the product count from one to two.</p>
+</aside>
+</section>
+</main>
+</body></html>
