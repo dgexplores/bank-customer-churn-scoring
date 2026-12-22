@@ -125,108 +125,78 @@ def run_pipeline():
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
     results = []
     
-    best_roc_auc = -1.0
+    best_cv_auc = -1.0
     best_model_name = ""
     best_pipeline = None
-    
-    print("\n--- Model Evaluation (5-Fold CV & Test Set Performance) ---")
+    best_oof_probs = None
+
+    print("\n--- Model Selection (5-Fold Stratified CV on Training Data Only) ---")
     for name, model in models.items():
         print(f"Evaluating {name}...")
-        
-        # Build Pipeline: Feature engineering -> Preprocessor -> Estimator
-        pipeline = Pipeline([
-            ('feature_engineering', ChurnFeatureEngineer()),
-            ('preprocessor', preprocessor),
-            ('model', model)
-        ])
-        
-        # Cross validation loop
         cv_scores = []
+        oof_probs = np.zeros(len(X_train), dtype=float)
         for train_idx, val_idx in cv.split(X_train, y_train):
             X_tr, X_va = X_train.iloc[train_idx], X_train.iloc[val_idx]
             y_tr, y_va = y_train.iloc[train_idx], y_train.iloc[val_idx]
-            
-            # Construct a fresh pipeline for this fold
             fold_pipeline = Pipeline([
                 ('feature_engineering', ChurnFeatureEngineer()),
-                ('preprocessor', preprocessor),
-                ('model', clone(model))
+                ('preprocessor', clone(preprocessor)),
+                ('model', clone(model)),
             ])
-            
-            # Fit params for this fold
             fold_fit_params = {}
             if name == 'GradientBoosting':
-                fold_sample_weights = compute_sample_weight(class_weight='balanced', y=y_tr)
-                fold_fit_params = {'model__sample_weight': fold_sample_weights}
-                
+                fold_fit_params = {'model__sample_weight': compute_sample_weight(class_weight='balanced', y=y_tr)}
             fold_pipeline.fit(X_tr, y_tr, **fold_fit_params)
             val_probs = fold_pipeline.predict_proba(X_va)[:, 1]
+            oof_probs[val_idx] = val_probs
             cv_scores.append(roc_auc_score(y_va, val_probs))
-            
-        mean_cv_roc = np.mean(cv_scores)
-        
-        # Train on full training set
-        fit_params = {}
-        if name == 'GradientBoosting':
-            fit_params = {'model__sample_weight': sample_weights_train}
-            
-        pipeline.fit(X_train, y_train, **fit_params)
-        
-        # Evaluate on Test Set
-        y_pred = pipeline.predict(X_test)
-        y_probs = pipeline.predict_proba(X_test)[:, 1]
-        
-        test_acc = accuracy_score(y_test, y_pred)
-        test_prec = precision_score(y_test, y_pred, zero_division=0)
-        test_rec = recall_score(y_test, y_pred, zero_division=0)
-        test_f1 = f1_score(y_test, y_pred, zero_division=0)
-        test_roc = roc_auc_score(y_test, y_probs)
-        
+
+        mean_cv_roc = float(np.mean(cv_scores))
         print(f"  - Mean CV ROC-AUC: {mean_cv_roc:.4f}")
-        print(f"  - Test ROC-AUC:    {test_roc:.4f}")
-        print(f"  - Test F1-Score:   {test_f1:.4f}")
-        print(f"  - Test Recall:     {test_rec:.4f}")
-        
-        results.append({
-            'Model': name,
-            'CV_ROC_AUC': mean_cv_roc,
-            'Test_Accuracy': test_acc,
-            'Test_Precision': test_prec,
-            'Test_Recall': test_rec,
-            'Test_F1': test_f1,
-            'Test_ROC_AUC': test_roc
-        })
-        
-        # Track best model by ROC-AUC
-        if test_roc > best_roc_auc:
-            best_roc_auc = test_roc
+        results.append({'Model': name, 'CV_ROC_AUC': mean_cv_roc})
+        # The held-out test set is never used for model or threshold selection.
+        if mean_cv_roc > best_cv_auc:
+            best_cv_auc = mean_cv_roc
             best_model_name = name
-            best_pipeline = pipeline
-            
-    print(f"\nBest Model selected: {best_model_name} (Test ROC-AUC: {best_roc_auc:.4f})")
-    
-    # Save model comparison
-    results_df = pd.DataFrame(results)
-    results_df.to_csv(os.path.join(metric_dir, 'model_comparison.csv'), index=False)
-    print("Model comparison saved to outputs/metrics/model_comparison.csv")
-    
-    # 6. Threshold Tuning on Best Model
-    y_test_probs = best_pipeline.predict_proba(X_test)[:, 1]
-    precisions, recalls, thresholds = precision_recall_curve(y_test, y_test_probs)
-    
+            best_oof_probs = oof_probs.copy()
+
+    print(f"Selected {best_model_name} by training-fold ROC-AUC ({best_cv_auc:.4f})")
+    best_pipeline = Pipeline([
+        ('feature_engineering', ChurnFeatureEngineer()),
+        ('preprocessor', clone(preprocessor)),
+        ('model', clone(models[best_model_name])),
+    ])
+    fit_params = {'model__sample_weight': sample_weights_train} if best_model_name == 'GradientBoosting' else {}
+    best_pipeline.fit(X_train, y_train, **fit_params)
+
+    # Tune on out-of-fold training predictions (never held-out test predictions).
+    precisions, recalls, thresholds = precision_recall_curve(y_train, best_oof_probs)
     f1_scores = 2 * (precisions * recalls) / (precisions + recalls + 1e-10)
-    best_idx = np.argmax(f1_scores)
-    
-    if best_idx < len(thresholds):
+    if len(thresholds):
+        best_idx = int(np.argmax(f1_scores[:-1]))
         best_threshold = float(thresholds[best_idx])
+        print(f"OOF-tuned decision threshold: {best_threshold:.4f} (OOF F1: {f1_scores[best_idx]:.4f})")
     else:
         best_threshold = 0.5
-        
-    print(f"Tuned decision threshold: {best_threshold:.4f} (Max F1: {f1_scores[best_idx]:.4f})")
-    
+
+    # Only the selected, fitted estimator is evaluated on the reserved holdout.
+    y_test_probs = best_pipeline.predict_proba(X_test)[:, 1]
+    y_pred = best_pipeline.predict(X_test)
+    results_df = pd.DataFrame(results)
+    selected_idx = results_df.index[results_df['Model'] == best_model_name][0]
+    for label, value in {
+        'Test_Accuracy': accuracy_score(y_test, y_pred),
+        'Test_Precision': precision_score(y_test, y_pred, zero_division=0),
+        'Test_Recall': recall_score(y_test, y_pred, zero_division=0),
+        'Test_F1': f1_score(y_test, y_pred, zero_division=0),
+        'Test_ROC_AUC': roc_auc_score(y_test, y_test_probs),
+    }.items():
+        results_df.loc[selected_idx, label] = float(value)
+    results_df.to_csv(os.path.join(metric_dir, 'model_comparison.csv'), index=False)
+
     # Save threshold
     with open(os.path.join(model_dir, 'threshold.json'), 'w') as f:
-        json.dump({'threshold': best_threshold}, f, indent=4)
+        json.dump({'threshold': best_threshold, 'selection': 'out-of-fold training F1'}, f, indent=4)
         
     # Evaluate at tuned threshold
     y_pred_tuned = (y_test_probs >= best_threshold).astype(int)
@@ -273,7 +243,11 @@ def run_pipeline():
         print("Model does not support direct feature importances.")
         importance_df = pd.DataFrame()
         
-    # 9. SHAP Summary Plot
+    # 9. SHAP Summary Plot (optional; never display a stale explanation)
+    shap_generated = False
+    shap_path = os.path.join(fig_dir, 'shap_summary.png')
+    if os.path.exists(shap_path):
+        os.remove(shap_path)
     try:
         import shap
         print("Running SHAP TreeExplainer...")
@@ -303,6 +277,7 @@ def run_pipeline():
         plt.tight_layout()
         plt.savefig(os.path.join(fig_dir, 'shap_summary.png'), bbox_inches='tight')
         plt.close()
+        shap_generated = True
         print("SHAP Summary plot saved.")
     except Exception as e:
         print(f"SHAP explanation failed or skipped: {e}")
@@ -411,7 +386,7 @@ def run_pipeline():
         
     # 10.8 PDP Plot for Top Features
     try:
-        top_features_pdp = list(importance_df['Feature'].iloc[:3])
+        top_features_pdp = [x for x in importance_df['Feature'] if x in X_train.columns][:3]
         fig, ax = plt.subplots(figsize=(14, 5))
         # Preprocessor returns preprocessed np arrays, so we can't easily run PartialDependenceDisplay 
         # on pipeline directly unless X contains the input pandas format that the pipeline expects.
@@ -458,6 +433,10 @@ def run_pipeline():
         'churn_rate': float(churn_rate),
         'best_model': str(best_model_name),
         'tuned_threshold': float(best_threshold),
+        'validation_protocol': 'Model selected by 5-fold stratified training CV; threshold tuned using training OOF predictions; 20% holdout reserved within this training run for final evaluation.',
+        'cv_roc_auc': float(best_cv_auc),
+        'classifiers_evaluated': len(results),
+        'shap_generated': shap_generated,
         'metrics': best_metrics,
         'churn_rates_by_segment': {
             'geography': geography_churn,

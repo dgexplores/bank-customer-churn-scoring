@@ -1,3 +1,4 @@
 {
-    "threshold": 0.6530788517263325
+    "threshold": 0.6743522374323127,
+    "selection": "out-of-fold training F1"
 }
