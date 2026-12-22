@@ -5,8 +5,18 @@ function show(title, why, next) {
   el('next').textContent = next;
   if (innerWidth < 740) document.querySelector('aside').scrollIntoView({block:'nearest'});
 }
-const scores = await (await fetch('scores.json')).json();
+let scores;
 el('age').oninput = () => el('years').value = el('age').value;
+try {
+  const response = await fetch('scores.json');
+  if (!response.ok) throw new Error('Scores unavailable');
+  scores = await response.json();
+  el('go').textContent = 'Score profile';
+  el('go').disabled = false;
+} catch {
+  el('go').textContent = 'Scores unavailable';
+  show('Could not load scores', 'Check your connection and reload the page.', 'No score has been calculated.');
+}
 el('go').onclick = () => {
   if (!el('limit').value || !el('limit').reportValidity()) return;
   const key = ['age','products','active'].map(id => el(id).value).join('-');
